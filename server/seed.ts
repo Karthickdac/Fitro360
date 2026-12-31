@@ -11,7 +11,7 @@ export async function seedDatabase() {
     return;
   }
 
-  console.log("Seeding database...");
+  console.log("Seeding DEMO database (SEED_DEMO=true) — demo gyms/users only, rotate passwords before real use...");
 
   await storage.createPlan({
     name: "basic",
@@ -79,7 +79,7 @@ export async function seedDatabase() {
   });
 
   const tenant1 = await storage.createTenant({
-    gymName: "Iron Temple Fitness",
+    gymName: "Iron Temple Fitness (Demo)",
     email: "info@irontemple.com",
     primaryColor: "#1e40af",
     secondaryColor: "#3b82f6",
@@ -92,7 +92,7 @@ export async function seedDatabase() {
   });
 
   const tenant2 = await storage.createTenant({
-    gymName: "Peak Performance Gym",
+    gymName: "Peak Performance Gym (Demo)",
     email: "hello@peakperformance.com",
     primaryColor: "#059669",
     secondaryColor: "#10b981",
@@ -105,7 +105,7 @@ export async function seedDatabase() {
   });
 
   const tenant3 = await storage.createTenant({
-    gymName: "FitZone Studios",
+    gymName: "FitZone Studios (Demo)",
     email: "contact@fitzone.com",
     primaryColor: "#7c3aed",
     secondaryColor: "#8b5cf6",

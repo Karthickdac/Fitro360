@@ -1,7 +1,5 @@
-import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Shield, Globe, Server, Database } from "lucide-react";
@@ -11,7 +9,7 @@ export default function AdminSettingsPage() {
     <div className="p-6 space-y-6" data-testid="page-admin-settings">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Platform Settings</h1>
-        <p className="text-muted-foreground mt-1">Configure your Fitro360 platform</p>
+        <p className="text-muted-foreground mt-1">Read-only overview. Platform configuration is set on the server (environment variables), not from this page.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -34,7 +32,7 @@ export default function AdminSettingsPage() {
               <label className="text-sm font-medium">Subdomain Pattern</label>
               <div className="flex items-center gap-0 mt-1.5">
                 <span className="inline-flex items-center px-3 h-9 bg-muted border rounded-l-md text-sm text-muted-foreground">*.fitro360.com</span>
-                <Badge variant="outline" className="rounded-l-none h-9 bg-emerald-100 text-emerald-700 border-emerald-200">Active</Badge>
+                <Badge variant="outline" className="rounded-l-none h-9 bg-emerald-100 text-emerald-700 border-emerald-200">Needs wildcard DNS</Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-1">Tenants can be accessed via their subdomain (e.g., gymname.fitro360.com)</p>
             </div>
@@ -45,7 +43,7 @@ export default function AdminSettingsPage() {
                 For subdomain routing to work, add a wildcard A record:
               </p>
               <div className="mt-2 p-3 rounded-md bg-muted font-mono text-sm">
-                *.fitro360.com → A → [Your Server IP]
+                *.fitro360.com → A → your VPS IP address
               </div>
             </div>
           </CardContent>
@@ -135,7 +133,7 @@ export default function AdminSettingsPage() {
                   <p className="font-medium text-sm">UAE</p>
                   <p className="text-xs text-muted-foreground">Currency: AED, Tax: VAT 5%</p>
                 </div>
-                <Badge variant="outline" className="bg-emerald-100 text-emerald-700 border-emerald-200">Active</Badge>
+                <Badge variant="outline" className="bg-emerald-100 text-emerald-700 border-emerald-200">Needs wildcard DNS</Badge>
               </div>
             </div>
             <div className="p-3 rounded-md border">
@@ -144,7 +142,7 @@ export default function AdminSettingsPage() {
                   <p className="font-medium text-sm">India</p>
                   <p className="text-xs text-muted-foreground">Currency: INR (₹), Tax: GST 18%</p>
                 </div>
-                <Badge variant="outline" className="bg-emerald-100 text-emerald-700 border-emerald-200">Active</Badge>
+                <Badge variant="outline" className="bg-emerald-100 text-emerald-700 border-emerald-200">Needs wildcard DNS</Badge>
               </div>
             </div>
           </CardContent>

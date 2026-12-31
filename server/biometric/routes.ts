@@ -126,7 +126,7 @@ export function registerBiometricRoutes(app: Express, authMiddleware: any) {
   app.get(
     "/api/devices/relay-agent/info",
     authMiddleware,
-    requireRole("gym_owner", "manager", "super_admin"),
+    requireRole("gym_owner", "manager", "super_admin", "platform_admin"),
     (_req: Request, res: Response) => {
       const latest = findLatestRelayZip();
       if (!latest) {
@@ -150,7 +150,7 @@ export function registerBiometricRoutes(app: Express, authMiddleware: any) {
   app.get(
     "/api/devices/relay-agent/download",
     authMiddleware,
-    requireRole("gym_owner", "manager", "super_admin"),
+    requireRole("gym_owner", "manager", "super_admin", "platform_admin"),
     (_req: Request, res: Response) => {
       const latest = findLatestRelayZip();
       if (!latest) {
@@ -824,7 +824,7 @@ export function registerBiometricRoutes(app: Express, authMiddleware: any) {
   app.post(
     "/api/biometric/retention/run",
     authMiddleware,
-    requireRole("gym_owner"),
+    requireRole("platform_admin"),
     async (_req: Request, res: Response) => {
       const result = await runRetentionSweep();
       return res.json(result);
@@ -834,7 +834,7 @@ export function registerBiometricRoutes(app: Express, authMiddleware: any) {
   app.post(
     "/api/biometric/enrolment-sync/run",
     authMiddleware,
-    requireRole("gym_owner"),
+    requireRole("platform_admin"),
     async (_req: Request, res: Response) => {
       const result = await runEnrolmentSync();
       return res.json(result);

@@ -600,7 +600,7 @@ export default function TrainersPage() {
       </Dialog>
 
       <Sheet open={showDetailSheet} onOpenChange={setShowDetailSheet}>
-        <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto" data-testid="sheet-trainer-detail">
+        <SheetContent className="w-full sm:w-[480px] max-w-[100vw] sm:max-w-full sm:w-[480px] max-w-[100vw] overflow-y-auto" data-testid="sheet-trainer-detail">
           <SheetHeader>
             <SheetTitle>Trainer Profile</SheetTitle>
             <SheetDescription>Detailed trainer information</SheetDescription>

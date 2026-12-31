@@ -8,7 +8,7 @@ export function useMarket() {
 
   return {
     config,
-    market: market || "uae",
+    market: market || "india",
     fmt: (amount: number | string) => formatCurrency(amount, market),
     fmtShort: (amount: number) => formatCurrencyShort(amount, market),
   };

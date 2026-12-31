@@ -467,12 +467,12 @@ export default function CheckInPage() {
           </DialogHeader>
           <div className="flex flex-col items-center gap-4 py-4">
             {qrLoading ? (
-              <Skeleton className="h-[300px] w-[300px]" />
+              <Skeleton className="h-[min(300px,80vw)] w-[min(300px,80vw)]" />
             ) : qrImageUrl ? (
               <img
                 src={qrImageUrl}
                 alt="Member QR Code"
-                className="w-[300px] h-[300px]"
+                className="w-[min(300px,80vw)] h-[min(300px,80vw)]"
                 data-testid="img-qr-code"
               />
             ) : (

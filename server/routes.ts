@@ -2,7 +2,10 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import session from "express-session";
 import bcrypt from "bcryptjs";
+import QRCode from "qrcode";
 import { storage } from "./storage";
+import { pool } from "./db";
+import connectPgSimple from "connect-pg-simple";
 import { loginSchema, insertSupplierBillSchema, insertVatReturnSchema, insertCorporateTaxReturnSchema, insertFixedAssetSchema, insertMembershipTransferSchema } from "@shared/schema";
 import { registerBiometricRoutes } from "./biometric/routes";
 import { z } from "zod";
@@ -13,6 +16,9 @@ import {
 } from "./stripeClient";
 
 const SESSION_SECRET = process.env.SESSION_SECRET || "fitro360-dev-secret";
+if (process.env.NODE_ENV === "production" && (!process.env.SESSION_SECRET || process.env.SESSION_SECRET === "fitro360-dev-secret")) {
+  throw new Error("SESSION_SECRET must be set to a strong random value in production");
+}
 
 function paramId(req: Request): string {
   return req.params.id as string;
@@ -22,15 +28,8 @@ function paramId(req: Request): string {
 // from incoming requests (which is attacker-controllable) — important for OAuth-style
 // redirect URLs returned to Stripe Checkout / Billing Portal.
 function getTrustedBaseUrl(): string {
-  if (process.env.REPLIT_DEPLOYMENT === "1" && process.env.REPLIT_DOMAINS) {
-    return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
-  }
-  if (process.env.REPLIT_DEV_DOMAIN) {
-    return `https://${process.env.REPLIT_DEV_DOMAIN}`;
-  }
-  if (process.env.REPLIT_DOMAINS) {
-    return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
-  }
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") return "https://www.fitro360.com";
   return `http://localhost:${process.env.PORT || 5000}`;
 }
 
@@ -139,6 +138,20 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// Tenant isolation: a record belongs to the caller's gym (platform_admin exempt).
+function sameTenant<T>(req: Request, record: T): record is NonNullable<T> {
+  const user = (req as any).user;
+  if (!record || !user) return false;
+  if (user.role === "platform_admin") return true;
+  return !!user.tenantId && (record as any).tenantId === user.tenantId;
+}
+// Strip identity/ownership fields so updates can never move a record to
+// another gym or overwrite its id (mass-assignment guard).
+function cleanBody(body: any): any {
+  const { id, tenantId, createdAt, ...rest } = body || {};
+  return rest;
+}
+
 function requireRole(...roles: string[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     const user = (req as any).user;
@@ -156,7 +169,17 @@ export async function registerRoutes(
   // Use a single MemoryStore instance and stash it on the app so the
   // websocket gateway in server/index.ts can re-read sessions when
   // authenticating the upgrade handshake (no second store, no race).
-  const sessionStore = new session.MemoryStore();
+  // Create the session table ourselves: connect-pg-simple's bundled
+  // table.sql is not present in the esbuild output.
+  await pool.query(`CREATE TABLE IF NOT EXISTS "session" (
+    "sid" varchar NOT NULL COLLATE "default",
+    "sess" json NOT NULL,
+    "expire" timestamp(6) NOT NULL,
+    CONSTRAINT "session_pkey" PRIMARY KEY ("sid") NOT DEFERRABLE INITIALLY IMMEDIATE
+  )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire")`);
+  const PgStore = connectPgSimple(session);
+  const sessionStore = new PgStore({ pool, tableName: "session", createTableIfMissing: false });
   (app as any)._sessionStore = sessionStore;
   app.use(
     session({
@@ -165,21 +188,37 @@ export async function registerRoutes(
       resave: false,
       saveUninitialized: false,
       cookie: {
-        secure: false,
+        secure: process.env.NODE_ENV === "production",
         httpOnly: true,
+        sameSite: "lax",
         maxAge: 30 * 24 * 60 * 60 * 1000,
       },
     })
   );
 
   // ─── Auth ──────────────────────────────────────────────
+  const loginAttempts = new Map<string, { count: number; resetAt: number }>();
   app.post("/api/auth/login", async (req: Request, res: Response) => {
     try {
+      const key = `${req.ip}:${String(req.body?.username || "").toLowerCase()}`;
+      const now = Date.now();
+      const rec = loginAttempts.get(key);
+      if (rec && rec.resetAt > now && rec.count >= 10) {
+        return res.status(429).json({ message: "Too many login attempts. Try again in a few minutes." });
+      }
       const { username, password } = loginSchema.parse(req.body);
       const user = await storage.getUserByUsername(username);
-      if (!user) return res.status(401).json({ message: "Invalid credentials" });
-      const valid = await bcrypt.compare(password, user.password);
-      if (!valid) return res.status(401).json({ message: "Invalid credentials" });
+      const valid = user ? await bcrypt.compare(password, user.password) : false;
+      if (!user || !valid) {
+        const cur = rec && rec.resetAt > now ? rec : { count: 0, resetAt: now + 15 * 60 * 1000 };
+        cur.count += 1;
+        loginAttempts.set(key, cur);
+        return res.status(401).json({ message: "Invalid credentials" });
+      }
+      if ((user as any).isActive === false) {
+        return res.status(403).json({ message: "This account has been deactivated. Please contact your administrator." });
+      }
+      loginAttempts.delete(key);
       let tenant = null;
       if (user.tenantId) {
         tenant = await storage.getTenant(user.tenantId);
@@ -190,6 +229,7 @@ export async function registerRoutes(
           });
         }
       }
+      await new Promise<void>((resolve) => req.session.regenerate(() => resolve()));
       req.session.userId = user.id;
       const { password: _, ...safeUser } = user;
       return res.json({ user: safeUser, tenant });
@@ -254,7 +294,7 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard ─────────────────────────────────────────
-  app.get("/api/dashboard/stats", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/dashboard/stats", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.status(400).json({ message: "No tenant associated" });
     const stats = await storage.getDashboardStats(user.tenantId);
@@ -269,16 +309,21 @@ export async function registerRoutes(
     if (user.role === "trainer") {
       return res.json(membersList.filter((m: any) => m.trainerId === user.id));
     }
+    if (user.role === "member") {
+      return res.json(membersList.filter((m: any) => m.email === user.email));
+    }
     return res.json(membersList);
   });
 
   app.get("/api/members/:id", authMiddleware, async (req: Request, res: Response) => {
     const member = await storage.getMember(paramId(req));
-    if (!member) return res.status(404).json({ message: "Member not found" });
+    if (!sameTenant(req, member)) return res.status(404).json({ message: "Member not found" });
+    const u = (req as any).user;
+    if (u.role === "member" && member.email !== u.email) return res.status(404).json({ message: "Member not found" });
     return res.json(member);
   });
 
-  app.post("/api/members", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/members", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant associated" });
@@ -353,7 +398,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/members/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.patch("/api/members/:id", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       const member = await storage.getMember(paramId(req));
@@ -361,7 +406,7 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Member not found" });
       }
 
-      const data = { ...req.body };
+      const data = cleanBody(req.body);
       if (data.heightCm === "") data.heightCm = null;
       if (data.weightKg === "") data.weightKg = null;
       if (data.phone === "") data.phone = null;
@@ -407,7 +452,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/members/:id/renew", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/members/:id/renew", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       const member = await storage.getMember(paramId(req));
@@ -439,7 +484,7 @@ export async function registerRoutes(
   });
 
   // ─── Attendance ────────────────────────────────────────
-  app.get("/api/attendance", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/attendance", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const date = req.query.date as string | undefined;
@@ -447,7 +492,7 @@ export async function registerRoutes(
     return res.json(list);
   });
 
-  app.post("/api/attendance/checkin", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/attendance/checkin", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -482,7 +527,9 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/attendance/:id/checkout", authMiddleware, async (req: Request, res: Response) => {
+  app.patch("/api/attendance/:id/checkout", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getAttendance(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Attendance not found" });
     const updated = await storage.updateAttendance(paramId(req), { checkOutTime: new Date() });
     return res.json(updated);
   });
@@ -497,7 +544,7 @@ export async function registerRoutes(
     return res.json(list);
   });
 
-  app.post("/api/sessions", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/sessions", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -546,9 +593,11 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/sessions/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.patch("/api/sessions/:id", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const data = req.body;
+      const existing = await storage.getSession(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Session not found" });
+      const data = cleanBody(req.body);
       if (data.startTime) data.startTime = new Date(data.startTime);
       if (data.endTime) data.endTime = new Date(data.endTime);
       const updated = await storage.updateSession(paramId(req), data);
@@ -559,7 +608,9 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/sessions/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.delete("/api/sessions/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getSession(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Session not found" });
     await storage.deleteSession(paramId(req));
     return res.json({ message: "Deleted" });
   });
@@ -568,7 +619,9 @@ export async function registerRoutes(
     try {
       const { memberId } = z.object({ memberId: z.string().min(1) }).parse(req.body);
       const session = await storage.getSession(paramId(req));
-      if (!session) return res.status(404).json({ message: "Session not found" });
+      if (!sameTenant(req, session)) return res.status(404).json({ message: "Session not found" });
+      const bookingMember = await storage.getMember(memberId);
+      if (!sameTenant(req, bookingMember)) return res.status(404).json({ message: "Member not found" });
       if ((session.enrolled || 0) >= (session.capacity || 1)) {
         return res.status(400).json({ message: "Session is full" });
       }
@@ -756,24 +809,28 @@ export async function registerRoutes(
   });
 
   app.patch("/api/branches/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
-    const updated = await storage.updateBranch(paramId(req), req.body);
+    const existing = await storage.getBranch(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Branch not found" });
+    const updated = await storage.updateBranch(paramId(req), cleanBody(req.body));
     return res.json(updated);
   });
 
   app.delete("/api/branches/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getBranch(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Branch not found" });
     await storage.deleteBranch(paramId(req));
     return res.json({ message: "Deleted" });
   });
 
   // ─── Equipment ─────────────────────────────────────────
-  app.get("/api/equipment", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/equipment", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getEquipmentByTenant(user.tenantId);
     return res.json(list);
   });
 
-  app.post("/api/equipment", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/equipment", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -795,25 +852,29 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/equipment/:id", authMiddleware, async (req: Request, res: Response) => {
-    const updated = await storage.updateEquipment(paramId(req), req.body);
+  app.patch("/api/equipment/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getEquipment(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Equipment not found" });
+    const updated = await storage.updateEquipment(paramId(req), cleanBody(req.body));
     return res.json(updated);
   });
 
-  app.delete("/api/equipment/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.delete("/api/equipment/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getEquipment(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Equipment not found" });
     await storage.deleteEquipment(paramId(req));
     return res.json({ message: "Deleted" });
   });
 
   // ─── Suppliers ─────────────────────────────────────────
-  app.get("/api/suppliers", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/suppliers", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getSuppliersByTenant(user.tenantId);
     return res.json(list);
   });
 
-  app.post("/api/suppliers", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/suppliers", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -832,20 +893,22 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/suppliers/:id", authMiddleware, async (req: Request, res: Response) => {
-    const updated = await storage.updateSupplier(paramId(req), req.body);
+  app.patch("/api/suppliers/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getSupplier(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Supplier not found" });
+    const updated = await storage.updateSupplier(paramId(req), cleanBody(req.body));
     return res.json(updated);
   });
 
   // ─── Invoices ──────────────────────────────────────────
-  app.get("/api/invoices", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/invoices", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getInvoicesByTenant(user.tenantId);
     return res.json(list);
   });
 
-  app.post("/api/invoices", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/invoices", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -890,8 +953,10 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/invoices/:id", authMiddleware, async (req: Request, res: Response) => {
-    const updated = await storage.updateInvoice(paramId(req), req.body);
+  app.patch("/api/invoices/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getInvoice(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Invoice not found" });
+    const updated = await storage.updateInvoice(paramId(req), cleanBody(req.body));
     return res.json(updated);
   });
 
@@ -904,7 +969,7 @@ export async function registerRoutes(
     return res.json(list);
   });
 
-  app.post("/api/notifications", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/notifications", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       const input = z.object({
@@ -925,19 +990,22 @@ export async function registerRoutes(
   });
 
   app.patch("/api/notifications/:id/read", authMiddleware, async (req: Request, res: Response) => {
+    const existing = await storage.getNotification(paramId(req));
+    const user = (req as any).user;
+    if (!existing || (existing.userId !== user.id && !sameTenant(req, existing))) return res.status(404).json({ message: "Notification not found" });
     await storage.markNotificationRead(paramId(req));
     return res.json({ message: "Marked as read" });
   });
 
   // ─── Coupons ───────────────────────────────────────────
-  app.get("/api/coupons", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/coupons", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getCouponsByTenant(user.tenantId);
     return res.json(list);
   });
 
-  app.post("/api/coupons", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/coupons", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -962,20 +1030,22 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/coupons/:id", authMiddleware, async (req: Request, res: Response) => {
-    const updated = await storage.updateCoupon(paramId(req), req.body);
+  app.patch("/api/coupons/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getCoupon(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Coupon not found" });
+    const updated = await storage.updateCoupon(paramId(req), cleanBody(req.body));
     return res.json(updated);
   });
 
   // ─── Referrals ─────────────────────────────────────────
-  app.get("/api/referrals", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/referrals", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getReferralsByTenant(user.tenantId);
     return res.json(list);
   });
 
-  app.post("/api/referrals", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/referrals", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1006,13 +1076,13 @@ export async function registerRoutes(
 
   app.get("/api/membership-plans/:id", authMiddleware, async (req: Request, res: Response) => {
     const user = (req as any).user;
-    const plan = await storage.getMembershipPlan(req.params.id);
+    const plan = await storage.getMembershipPlan(paramId(req));
     if (!plan) return res.status(404).json({ message: "Plan not found" });
     if (user.tenantId && plan.tenantId !== user.tenantId) return res.status(403).json({ message: "Not authorized" });
     return res.json(plan);
   });
 
-  app.post("/api/membership-plans", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/membership-plans", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1048,28 +1118,28 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/membership-plans/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.patch("/api/membership-plans/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!["gym_owner", "manager"].includes(user.role)) return res.status(403).json({ message: "Not authorized" });
-      const existing = await storage.getMembershipPlan(req.params.id);
+      const existing = await storage.getMembershipPlan(paramId(req));
       if (!existing) return res.status(404).json({ message: "Plan not found" });
       if (user.tenantId && existing.tenantId !== user.tenantId) return res.status(403).json({ message: "Not authorized" });
-      const plan = await storage.updateMembershipPlan(req.params.id, req.body);
+      const plan = await storage.updateMembershipPlan(paramId(req), cleanBody(req.body));
       return res.json(plan);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
     }
   });
 
-  app.delete("/api/membership-plans/:id", authMiddleware, async (req: Request, res: Response) => {
+  app.delete("/api/membership-plans/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!["gym_owner", "manager"].includes(user.role)) return res.status(403).json({ message: "Not authorized" });
-      const existing = await storage.getMembershipPlan(req.params.id);
+      const existing = await storage.getMembershipPlan(paramId(req));
       if (!existing) return res.status(404).json({ message: "Plan not found" });
       if (user.tenantId && existing.tenantId !== user.tenantId) return res.status(403).json({ message: "Not authorized" });
-      await storage.deleteMembershipPlan(req.params.id);
+      await storage.deleteMembershipPlan(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1077,7 +1147,7 @@ export async function registerRoutes(
   });
 
   // ─── Activities ────────────────────────────────────────
-  app.get("/api/activities", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/activities", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const activityList = await storage.getActivities(user.tenantId);
@@ -1085,7 +1155,7 @@ export async function registerRoutes(
   });
 
   // ─── Analytics Export ──────────────────────────────────
-  app.get("/api/analytics/export", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/analytics/export", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1137,9 +1207,8 @@ export async function registerRoutes(
   // ─── QR Code Check-in ────────────────────────────────
   app.get("/api/members/:id/qrcode", authMiddleware, async (req: Request, res: Response) => {
     try {
-      const QRCode = require("qrcode");
       const member = await storage.getMember(paramId(req));
-      if (!member) return res.status(404).json({ message: "Member not found" });
+      if (!sameTenant(req, member)) return res.status(404).json({ message: "Member not found" });
       const qrData = JSON.stringify({ memberId: member.id, name: `${member.firstName} ${member.lastName}`, type: "checkin" });
       const qrDataUrl = await QRCode.toDataURL(qrData, { width: 300, margin: 2 });
       return res.json({ qrCode: qrDataUrl, memberId: member.id });
@@ -1148,7 +1217,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/attendance/qr-checkin", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/attendance/qr-checkin", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1166,14 +1235,14 @@ export async function registerRoutes(
   });
 
   // ─── Trainer Commissions ─────────────────────────
-  app.get("/api/commissions", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/commissions", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const comms = await storage.getCommissionsByTenant(user.tenantId);
     return res.json(comms);
   });
 
-  app.post("/api/commissions", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/commissions", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1189,22 +1258,24 @@ export async function registerRoutes(
     } catch (error: any) { return res.status(400).json({ message: error.message }); }
   });
 
-  app.patch("/api/commissions/:id", authMiddleware, async (req: Request, res: Response) => {
-    const data = req.body;
+  app.patch("/api/commissions/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getCommission(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Commission not found" });
+    const data = cleanBody(req.body);
     if (data.paidAt) data.paidAt = new Date(data.paidAt);
     const updated = await storage.updateCommission(paramId(req), data);
     return res.json(updated);
   });
 
   // ─── Trainer Leaves ─────────────────────────────
-  app.get("/api/leaves", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/leaves", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const lvs = await storage.getLeavesByTenant(user.tenantId);
     return res.json(lvs);
   });
 
-  app.post("/api/leaves", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/leaves", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1219,8 +1290,10 @@ export async function registerRoutes(
     } catch (error: any) { return res.status(400).json({ message: error.message }); }
   });
 
-  app.patch("/api/leaves/:id", authMiddleware, async (req: Request, res: Response) => {
-    const data = req.body;
+  app.patch("/api/leaves/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getLeave(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Leave not found" });
+    const data = cleanBody(req.body);
     if (data.startDate) data.startDate = new Date(data.startDate);
     if (data.endDate) data.endDate = new Date(data.endDate);
     const updated = await storage.updateLeave(paramId(req), data);
@@ -1229,14 +1302,18 @@ export async function registerRoutes(
 
   // ─── Member Metrics (Progress Tracking) ──────────────
   app.get("/api/members/:id/metrics", authMiddleware, async (req: Request, res: Response) => {
+    const member = await storage.getMember(paramId(req));
+    if (!sameTenant(req, member)) return res.status(404).json({ message: "Member not found" });
     const metrics = await storage.getMetricsByMember(paramId(req));
     return res.json(metrics);
   });
 
-  app.post("/api/members/:id/metrics", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/members/:id/metrics", authMiddleware, requireRole("gym_owner", "manager", "trainer", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
+      const member = await storage.getMember(paramId(req));
+      if (!sameTenant(req, member)) return res.status(404).json({ message: "Member not found" });
       const input = z.object({
         heightCm: z.string().optional(),
         weightKg: z.string().optional(),
@@ -1407,14 +1484,14 @@ export async function registerRoutes(
   });
 
   // ─── Equipment Maintenance ─────────────────────────
-  app.get("/api/maintenance", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/maintenance", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const records = await storage.getMaintenanceByTenant(user.tenantId);
     return res.json(records);
   });
 
-  app.post("/api/maintenance", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/maintenance", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1439,8 +1516,10 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/maintenance/:id", authMiddleware, async (req: Request, res: Response) => {
-    const data = req.body;
+  app.patch("/api/maintenance/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const existing = await storage.getMaintenance(paramId(req));
+    if (!sameTenant(req, existing)) return res.status(404).json({ message: "Maintenance record not found" });
+    const data = cleanBody(req.body);
     if (data.scheduledDate) data.scheduledDate = new Date(data.scheduledDate);
     if (data.completedDate) data.completedDate = new Date(data.completedDate);
     const updated = await storage.updateMaintenance(paramId(req), data);
@@ -1448,14 +1527,14 @@ export async function registerRoutes(
   });
 
   // ─── Payment Records ──────────────────────────────
-  app.get("/api/payments", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/payments", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const payments = await storage.getPaymentsByTenant(user.tenantId);
     return res.json(payments);
   });
 
-  app.post("/api/payments", authMiddleware, async (req: Request, res: Response) => {
+  app.post("/api/payments", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
@@ -1467,6 +1546,9 @@ export async function registerRoutes(
         description: z.string().optional(),
         currency: z.string().optional(),
       }).parse(req.body);
+      if (!(parseFloat(input.amount) > 0)) return res.status(400).json({ message: "Amount must be positive" });
+      if (input.memberId) { const m = await storage.getMember(input.memberId); if (!sameTenant(req, m)) return res.status(404).json({ message: "Member not found" }); }
+      if (input.invoiceId) { const inv = await storage.getInvoice(input.invoiceId); if (!sameTenant(req, inv)) return res.status(404).json({ message: "Invoice not found" }); }
       const payment = await storage.createPayment({
         tenantId: user.tenantId,
         ...input,
@@ -1496,11 +1578,14 @@ export async function registerRoutes(
       if (!stripeKey) {
         return res.status(400).json({ message: "Stripe is not configured. Record payments manually or connect Stripe in settings." });
       }
-      const stripe = require("stripe")(stripeKey);
+      const stripe = await getUncachableStripeClient();
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
       const tenant = (req as any).tenant;
       const { amount, currency, description, memberId, invoiceId } = req.body;
+      if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
+        return res.status(400).json({ message: "A positive amount is required" });
+      }
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ["card"],
         line_items: [{
@@ -1512,8 +1597,8 @@ export async function registerRoutes(
           quantity: 1,
         }],
         mode: "payment",
-        success_url: `${req.headers.origin || "http://localhost:5000"}/payments?success=true`,
-        cancel_url: `${req.headers.origin || "http://localhost:5000"}/payments?cancelled=true`,
+        success_url: `${getTrustedBaseUrl()}/payments?success=true`,
+        cancel_url: `${getTrustedBaseUrl()}/payments?cancelled=true`,
         metadata: { tenantId: user.tenantId, memberId: memberId || "", invoiceId: invoiceId || "" },
       });
       return res.json({ url: session.url, sessionId: session.id });
@@ -1527,25 +1612,26 @@ export async function registerRoutes(
       const stripeKey = process.env.STRIPE_SECRET_KEY;
       const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
       if (!stripeKey || !webhookSecret) return res.status(400).json({ message: "Stripe not configured" });
-      const stripe = require("stripe")(stripeKey);
+      const stripe = await getUncachableStripeClient();
       const sig = req.headers["stripe-signature"];
       const rawBody = (req as any).rawBody;
       if (!rawBody) return res.status(400).json({ message: "Missing raw body" });
+      if (!sig) return res.status(400).json({ message: "Missing stripe-signature" });
       const event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret);
       if (event.type === "checkout.session.completed") {
         const session = event.data.object;
-        const { tenantId, memberId, invoiceId } = session.metadata;
+        const { tenantId, memberId, invoiceId } = session.metadata || {};
         if (tenantId) {
           await storage.createPayment({
             tenantId,
             memberId: memberId || undefined,
             invoiceId: invoiceId || undefined,
-            amount: (session.amount_total / 100).toString(),
+            amount: ((session.amount_total || 0) / 100).toString(),
             currency: session.currency?.toUpperCase() || "AED",
 
             method: "card",
             status: "completed",
-            stripePaymentId: session.payment_intent,
+            stripePaymentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
             description: "Stripe online payment",
           });
           if (invoiceId) {
@@ -1560,13 +1646,14 @@ export async function registerRoutes(
   });
 
   // ─── Analytics Dashboard ──────────────────────────
-  app.get("/api/analytics/dashboard", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/analytics/dashboard", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
       const allMembers = await storage.getMembersByTenant(user.tenantId);
       const allPayments = await storage.getPaymentsByTenant(user.tenantId);
       const allEquipment = await storage.getEquipmentByTenant(user.tenantId);
+      const allAttendance = await storage.getAttendanceByTenant(user.tenantId);
 
       const now = new Date();
       const monthlyData: { month: string; members: number; revenue: number; attendance: number }[] = [];
@@ -1584,7 +1671,11 @@ export async function registerRoutes(
             return created.getMonth() === d.getMonth() && created.getFullYear() === d.getFullYear();
           })
           .reduce((sum, p) => sum + parseFloat(p.amount || "0"), 0);
-        monthlyData.push({ month: monthName, members: membersInMonth, revenue: revenueInMonth, attendance: Math.floor(Math.random() * 50 + 30) });
+        const attendanceInMonth = allAttendance.filter(a => {
+          const t = new Date(a.checkInTime!);
+          return t.getMonth() === d.getMonth() && t.getFullYear() === d.getFullYear();
+        }).length;
+        monthlyData.push({ month: monthName, members: membersInMonth, revenue: revenueInMonth, attendance: attendanceInMonth });
       }
 
       const membershipDist: Record<string, number> = {};
@@ -1619,7 +1710,10 @@ export async function registerRoutes(
     try {
       const user = (req as any).user;
       if (!user.tenantId) return res.status(400).json({ message: "No tenant associated" });
-      const updated = await storage.updateTenant(user.tenantId, req.body);
+      const allowed = ["gymName","email","phone","address","city","country","logoUrl","faviconUrl","primaryColor","secondaryColor","appDisplayName","market","currency","timezone","dateFormat","invoiceHeader","emailTemplate","smsSenderId","trn","ctTrn","legalName","tradeLicenseNumber"];
+      const data: any = {};
+      for (const k of allowed) if (req.body?.[k] !== undefined) data[k] = req.body[k];
+      const updated = await storage.updateTenant(user.tenantId, data);
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1640,6 +1734,7 @@ export async function registerRoutes(
   app.post("/api/admin/tenants", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
       const { gymName, email, domain, subdomain, subscriptionPlan, primaryColor, secondaryColor, market, ownerFirstName, ownerLastName, ownerUsername, ownerPassword } = req.body;
+      if (!gymName || !email || !ownerUsername || !ownerPassword || String(ownerPassword).length < 8) return res.status(400).json({ message: "Gym name, email, owner username and a password of 8+ characters are required" });
       const existingUser = await storage.getUserByUsername(ownerUsername);
       if (existingUser) return res.status(400).json({ message: "Username already exists" });
       const cleanSubdomain = subdomain ? subdomain.toLowerCase().trim().replace(/[^a-z0-9-]/g, "") : null;
@@ -1653,7 +1748,7 @@ export async function registerRoutes(
         subdomain: cleanSubdomain || null,
         subscriptionPlan, primaryColor, secondaryColor,
         appDisplayName: gymName,
-        market: market || "uae",
+        market: market || "india",
         isActive: true,
       });
       const hashedPassword = await bcrypt.hash(ownerPassword, 10);
@@ -1670,18 +1765,18 @@ export async function registerRoutes(
   });
 
   app.get("/api/admin/tenants/:id", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
-    const id = req.params.id as string;
+    const id = paramId(req) as string;
     const tenant = await storage.getTenant(id);
     if (!tenant) return res.status(404).json({ message: "Tenant not found" });
     const userCount = await storage.getTenantUserCount(tenant.id);
     const memberCount = await storage.getTenantMemberCount(tenant.id);
     const tenantUsers = await storage.getUsersByTenant(tenant.id);
-    return res.json({ ...tenant, userCount, memberCount, users: tenantUsers });
+    return res.json({ ...tenant, userCount, memberCount, users: tenantUsers.map(({ password, ...u }: any) => u) });
   });
 
   app.patch("/api/admin/tenants/:id", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
-      const id = req.params.id as string;
+      const id = paramId(req) as string;
       const { gymName, email, domain, subdomain, subscriptionPlan, primaryColor, secondaryColor, market, isActive } = req.body;
       const cleanSubdomain = subdomain ? subdomain.toLowerCase().trim().replace(/[^a-z0-9-]/g, "") : null;
       if (cleanSubdomain) {
@@ -1708,7 +1803,7 @@ export async function registerRoutes(
 
   app.delete("/api/admin/tenants/:id", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
-      const id = req.params.id as string;
+      const id = paramId(req) as string;
       await storage.deleteTenant(id);
       return res.json({ message: "Tenant deleted" });
     } catch (error: any) {
@@ -1748,15 +1843,15 @@ export async function registerRoutes(
 
   app.patch("/api/admin/plans/:id", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
-      const existing = await storage.getPlan(req.params.id);
+      const existing = await storage.getPlan(paramId(req));
       if (!existing) return res.status(404).json({ message: "Plan not found" });
-      const plan = await storage.updatePlan(req.params.id, req.body);
+      const plan = await storage.updatePlan(paramId(req), req.body);
       try {
-        await syncPlanToStripe(req.params.id);
+        await syncPlanToStripe(paramId(req));
       } catch (e: any) {
         console.warn("[stripe] auto-sync failed for plan update:", e.message);
       }
-      const fresh = await storage.getPlan(req.params.id);
+      const fresh = await storage.getPlan(paramId(req));
       return res.json(fresh);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1765,7 +1860,7 @@ export async function registerRoutes(
 
   app.delete("/api/admin/plans/:id", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
-      const existing = await storage.getPlan(req.params.id);
+      const existing = await storage.getPlan(paramId(req));
       if (!existing) return res.status(404).json({ message: "Plan not found" });
       // Archive on Stripe (don't delete — preserves invoice history)
       if (existing.stripeProductId && isStripeReady()) {
@@ -1776,7 +1871,7 @@ export async function registerRoutes(
           console.warn("[stripe] archive on delete failed:", e.message);
         }
       }
-      await storage.deletePlan(req.params.id);
+      await storage.deletePlan(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1786,7 +1881,7 @@ export async function registerRoutes(
   app.post("/api/admin/plans/:id/sync-stripe", authMiddleware, requireRole("platform_admin"), async (req: Request, res: Response) => {
     try {
       if (!isStripeReady()) return res.status(503).json({ message: "Stripe not initialized" });
-      const plan = await syncPlanToStripe(req.params.id);
+      const plan = await syncPlanToStripe(paramId(req));
       return res.json(plan);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1825,7 +1920,7 @@ export async function registerRoutes(
   });
 
   // ============ SUPPLIER BILLS ============
-  app.get("/api/supplier-bills", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/supplier-bills", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const bills = await storage.getSupplierBillsByTenant(user.tenantId);
@@ -1845,9 +1940,9 @@ export async function registerRoutes(
 
   app.patch("/api/supplier-bills/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const existing = await storage.getSupplierBill(req.params.id);
-      if (!existing) return res.status(404).json({ message: "Bill not found" });
-      const updated = await storage.updateSupplierBill(req.params.id, req.body);
+      const existing = await storage.getSupplierBill(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Bill not found" });
+      const updated = await storage.updateSupplierBill(paramId(req), cleanBody(req.body));
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1856,7 +1951,9 @@ export async function registerRoutes(
 
   app.delete("/api/supplier-bills/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      await storage.deleteSupplierBill(req.params.id);
+      const existing = await storage.getSupplierBill(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Bill not found" });
+      await storage.deleteSupplierBill(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1864,16 +1961,16 @@ export async function registerRoutes(
   });
 
   // ============ VAT RETURNS ============
-  app.get("/api/vat/returns", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/vat/returns", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const rows = await storage.getVatReturnsByTenant(user.tenantId);
     return res.json(rows);
   });
 
-  app.get("/api/vat/returns/:id", authMiddleware, async (req: Request, res: Response) => {
-    const ret = await storage.getVatReturn(req.params.id);
-    if (!ret) return res.status(404).json({ message: "Not found" });
+  app.get("/api/vat/returns/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const ret = await storage.getVatReturn(paramId(req));
+    if (!sameTenant(req, ret)) return res.status(404).json({ message: "Not found" });
     return res.json(ret);
   });
 
@@ -1921,7 +2018,9 @@ export async function registerRoutes(
 
   app.patch("/api/vat/returns/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateVatReturn(req.params.id, req.body);
+      const existing = await storage.getVatReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "VAT return not found" });
+      const updated = await storage.updateVatReturn(paramId(req), cleanBody(req.body));
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1931,7 +2030,9 @@ export async function registerRoutes(
   app.post("/api/vat/returns/:id/file", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
-      const updated = await storage.updateVatReturn(req.params.id, {
+      const existing = await storage.getVatReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "VAT return not found" });
+      const updated = await storage.updateVatReturn(paramId(req), {
         status: "filed",
         filedAt: new Date(),
         filedBy: user.id,
@@ -1945,7 +2046,9 @@ export async function registerRoutes(
 
   app.post("/api/vat/returns/:id/mark-paid", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateVatReturn(req.params.id, { status: "paid" } as any);
+      const existing = await storage.getVatReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "VAT return not found" });
+      const updated = await storage.updateVatReturn(paramId(req), { status: "paid" } as any);
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1954,7 +2057,9 @@ export async function registerRoutes(
 
   app.delete("/api/vat/returns/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      await storage.deleteVatReturn(req.params.id);
+      const existing = await storage.getVatReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "VAT return not found" });
+      await storage.deleteVatReturn(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -1962,16 +2067,16 @@ export async function registerRoutes(
   });
 
   // ============ CORPORATE TAX RETURNS ============
-  app.get("/api/ct/returns", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/ct/returns", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const rows = await storage.getCorporateTaxReturnsByTenant(user.tenantId);
     return res.json(rows);
   });
 
-  app.get("/api/ct/returns/:id", authMiddleware, async (req: Request, res: Response) => {
-    const ret = await storage.getCorporateTaxReturn(req.params.id);
-    if (!ret) return res.status(404).json({ message: "Not found" });
+  app.get("/api/ct/returns/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
+    const ret = await storage.getCorporateTaxReturn(paramId(req));
+    if (!sameTenant(req, ret)) return res.status(404).json({ message: "Not found" });
     return res.json(ret);
   });
 
@@ -2026,7 +2131,9 @@ export async function registerRoutes(
 
   app.patch("/api/ct/returns/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateCorporateTaxReturn(req.params.id, req.body);
+      const existing = await storage.getCorporateTaxReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Corporate tax return not found" });
+      const updated = await storage.updateCorporateTaxReturn(paramId(req), cleanBody(req.body));
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -2036,7 +2143,9 @@ export async function registerRoutes(
   app.post("/api/ct/returns/:id/file", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
-      const updated = await storage.updateCorporateTaxReturn(req.params.id, {
+      const existing = await storage.getCorporateTaxReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Corporate tax return not found" });
+      const updated = await storage.updateCorporateTaxReturn(paramId(req), {
         status: "filed",
         filedAt: new Date(),
         filedBy: user.id,
@@ -2050,7 +2159,9 @@ export async function registerRoutes(
 
   app.post("/api/ct/returns/:id/mark-paid", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateCorporateTaxReturn(req.params.id, { status: "paid" } as any);
+      const existing = await storage.getCorporateTaxReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Corporate tax return not found" });
+      const updated = await storage.updateCorporateTaxReturn(paramId(req), { status: "paid" } as any);
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -2059,7 +2170,9 @@ export async function registerRoutes(
 
   app.delete("/api/ct/returns/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      await storage.deleteCorporateTaxReturn(req.params.id);
+      const existing = await storage.getCorporateTaxReturn(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Corporate tax return not found" });
+      await storage.deleteCorporateTaxReturn(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -2067,7 +2180,7 @@ export async function registerRoutes(
   });
 
   // ─── Fixed Assets ───────────────────────────────────────
-  app.get("/api/fixed-assets", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/fixed-assets", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getFixedAssetsByTenant(user.tenantId);
@@ -2094,7 +2207,9 @@ export async function registerRoutes(
 
   app.patch("/api/fixed-assets/:id", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateFixedAsset(req.params.id, req.body);
+      const existing = await storage.getFixedAsset(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Fixed asset not found" });
+      const updated = await storage.updateFixedAsset(paramId(req), cleanBody(req.body));
       return res.json(updated);
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -2103,7 +2218,9 @@ export async function registerRoutes(
 
   app.delete("/api/fixed-assets/:id", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
-      await storage.deleteFixedAsset(req.params.id);
+      const existing = await storage.getFixedAsset(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Fixed asset not found" });
+      await storage.deleteFixedAsset(paramId(req));
       return res.json({ success: true });
     } catch (error: any) {
       return res.status(400).json({ message: error.message });
@@ -2111,7 +2228,7 @@ export async function registerRoutes(
   });
 
   // ─── Membership Transfers ───────────────────────────────
-  app.get("/api/membership-transfers", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/membership-transfers", authMiddleware, requireRole("gym_owner", "manager", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.json([]);
     const list = await storage.getMembershipTransfersByTenant(user.tenantId);
@@ -2157,7 +2274,9 @@ export async function registerRoutes(
   app.post("/api/membership-transfers/:id/approve", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
-      const result = await storage.executeMembershipTransfer(req.params.id, user.id);
+      const existing = await storage.getMembershipTransfer(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Transfer not found" });
+      const result = await storage.executeMembershipTransfer(paramId(req), user.id);
       if (!result) return res.status(404).json({ message: "Transfer not found" });
       return res.json(result);
     } catch (error: any) {
@@ -2168,7 +2287,9 @@ export async function registerRoutes(
   app.post("/api/membership-transfers/:id/reject", authMiddleware, requireRole("gym_owner", "platform_admin"), async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
-      const updated = await storage.updateMembershipTransfer(req.params.id, {
+      const existing = await storage.getMembershipTransfer(paramId(req));
+      if (!sameTenant(req, existing)) return res.status(404).json({ message: "Transfer not found" });
+      const updated = await storage.updateMembershipTransfer(paramId(req), {
         status: "rejected",
         approvedBy: user.id,
       } as any);
@@ -2186,7 +2307,7 @@ export async function registerRoutes(
     return res.json(stats);
   });
 
-  app.get("/api/dashboard/alerts", authMiddleware, async (req: Request, res: Response) => {
+  app.get("/api/dashboard/alerts", authMiddleware, requireRole("gym_owner", "manager", "sales_executive", "platform_admin"), async (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user.tenantId) return res.status(400).json({ message: "No tenant" });
     const alerts = await storage.getDashboardAlerts(user.tenantId);
@@ -2210,9 +2331,7 @@ export async function registerRoutes(
           // Determine mode by inspecting publishable key
           const pk = await getStripePublishableKey();
           mode = pk.startsWith("pk_live_") ? "live" : "test";
-          const baseUrl = process.env.REPLIT_DEPLOYMENT === "1"
-            ? `https://${(process.env.REPLIT_DOMAINS || "").split(",")[0]}`
-            : `https://${(process.env.REPLIT_DEV_DOMAIN || (process.env.REPLIT_DOMAINS || "").split(",")[0])}`;
+          const baseUrl = getTrustedBaseUrl();
           webhookUrl = `${baseUrl}/api/stripe/webhook`;
         } catch (e: any) {
           console.warn("[stripe] status retrieve error:", e.message);

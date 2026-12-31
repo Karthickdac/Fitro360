@@ -744,3 +744,11 @@ export type FixedAsset = typeof fixedAssets.$inferSelect;
 export type InsertFixedAsset = z.infer<typeof insertFixedAssetSchema>;
 export type MembershipTransfer = typeof membershipTransfers.$inferSelect;
 export type InsertMembershipTransfer = z.infer<typeof insertMembershipTransferSchema>;
+
+// express-session store table (connect-pg-simple). Declared here so
+// drizzle-kit push does not try to drop it.
+export const sessionTable = pgTable("session", {
+  sid: varchar("sid").primaryKey(),
+  sess: jsonb("sess").notNull(),
+  expire: timestamp("expire", { precision: 6 }).notNull(),
+});

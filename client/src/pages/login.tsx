@@ -44,17 +44,11 @@ type BrandingInfo = {
 
 const features = [
   { icon: Users, label: "Member Management", desc: "Track members, progress & attendance" },
-  { icon: BarChart3, label: "Advanced Analytics", desc: "Real-time insights & forecasting" },
-  { icon: Shield, label: "Bank-Grade Security", desc: "Multi-tenant data isolation" },
-  { icon: Zap, label: "Smart Scheduling", desc: "AI-powered trainer assignment" },
+  { icon: BarChart3, label: "Reports & Billing", desc: "Memberships, payments and daily reports" },
+  { icon: Shield, label: "Secure Access", desc: "Role-based logins, gym-wise data separation" },
+  { icon: Zap, label: "Attendance & Access", desc: "QR check-in and biometric device support" },
 ];
 
-const trustBadges = [
-  "UAE VAT Compliant",
-  "FTA Certified",
-  "ISO 27001",
-  "GDPR Ready",
-];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -131,7 +125,7 @@ export default function LoginPage() {
               <span className="text-2xl font-extrabold text-white tracking-tight">{displayName}</span>
               {!isSubdomain && (
                 <span className="text-[10px] uppercase tracking-[0.2em] font-semibold text-violet-300/80">
-                  Enterprise Suite
+                  Gym Management
                 </span>
               )}
             </div>
@@ -150,7 +144,7 @@ export default function LoginPage() {
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-400" />
                 </span>
                 <span className="text-xs font-medium text-violet-200">
-                  Trusted by 1,000+ gyms across UAE & India
+                  Gym management for owners, trainers & members
                 </span>
               </div>
             )}
@@ -167,14 +161,14 @@ export default function LoginPage() {
                 </span>
               ) : (
                 <span className="text-white">
-                  The <span className="bg-gradient-to-r from-violet-300 via-fuchsia-300 to-violet-300 bg-clip-text text-transparent">enterprise</span> way to run your <br />gym empire
+                  Run your <span className="bg-gradient-to-r from-violet-300 via-fuchsia-300 to-violet-300 bg-clip-text text-transparent">entire gym</span> from one place
                 </span>
               )}
             </h1>
             <p className="text-base xl:text-lg text-violet-100/60 leading-relaxed mb-10 max-w-lg">
               {isSubdomain
                 ? "Sign in to access your gym management portal."
-                : "All-in-one operating system for modern fitness businesses — members, finance, tax compliance, and analytics in one elegant platform."
+                : "Members, trainers, attendance, memberships, payments and reports — one simple platform for your gym, branch by branch."
               }
             </p>
 
@@ -199,47 +193,6 @@ export default function LoginPage() {
               </div>
             )}
           </div>
-
-          {/* Footer stats + trust */}
-          {!isSubdomain && (
-            <div className="space-y-5" data-testid="section-stats">
-              <div className="flex items-center gap-8">
-                <div>
-                  <div className="flex items-baseline gap-1">
-                    <div className="text-3xl font-bold text-white" data-testid="text-stat-gyms">1,000</div>
-                    <span className="text-xl font-bold text-violet-400">+</span>
-                  </div>
-                  <div className="text-[10px] text-violet-200/50 font-semibold uppercase tracking-widest mt-0.5">Gyms Powered</div>
-                </div>
-                <div className="h-10 w-px bg-gradient-to-b from-transparent via-white/15 to-transparent" />
-                <div>
-                  <div className="flex items-baseline gap-1">
-                    <div className="text-3xl font-bold text-white" data-testid="text-stat-members">50K</div>
-                    <span className="text-xl font-bold text-violet-400">+</span>
-                  </div>
-                  <div className="text-[10px] text-violet-200/50 font-semibold uppercase tracking-widest mt-0.5">Active Members</div>
-                </div>
-                <div className="h-10 w-px bg-gradient-to-b from-transparent via-white/15 to-transparent" />
-                <div>
-                  <div className="text-3xl font-bold text-white" data-testid="text-stat-uptime">99.99%</div>
-                  <div className="text-[10px] text-violet-200/50 font-semibold uppercase tracking-widest mt-0.5">Uptime SLA</div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-2">
-                {trustBadges.map((badge) => (
-                  <div
-                    key={badge}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.06] text-[10px] font-medium text-violet-200/70"
-                    data-testid={`badge-trust-${badge.toLowerCase().replace(/\s/g, "-")}`}
-                  >
-                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                    {badge}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -263,7 +216,7 @@ export default function LoginPage() {
           <h1 className="text-3xl font-extrabold text-white tracking-tight" data-testid="mobile-logo">{displayName}</h1>
           {!isSubdomain && (
             <>
-              <p className="text-[10px] uppercase tracking-[0.2em] font-semibold text-violet-300/80 mt-1.5">Enterprise Suite</p>
+              <p className="text-[10px] uppercase tracking-[0.2em] font-semibold text-violet-300/80 mt-1.5">Gym Management</p>
               <p className="text-sm text-violet-200/60 mt-3 max-w-xs">The operating system for modern fitness businesses.</p>
             </>
           )}
@@ -373,13 +326,7 @@ export default function LoginPage() {
                         <FormLabel className="text-xs font-semibold uppercase tracking-wider text-foreground/70 group-focus-within/field:text-primary transition-colors">
                           Password
                         </FormLabel>
-                        <button
-                          type="button"
-                          className="text-[11px] font-medium text-primary hover:text-primary/80 hover:underline underline-offset-2 transition-colors"
-                          data-testid="link-forgot-password"
-                        >
-                          Forgot password?
-                        </button>
+                        <span className="text-[11px] text-muted-foreground">Forgot password? Ask your gym admin to reset it.</span>
                       </div>
                       <FormControl>
                         <div className="relative">
@@ -437,57 +384,10 @@ export default function LoginPage() {
               </form>
             </Form>
 
-            {!isSubdomain && (
-              <div
-                className="mt-7 p-4 rounded-xl bg-gradient-to-br from-card/70 to-card/30 border border-border/60 backdrop-blur-sm lg:text-left text-center hover:border-primary/30 hover:shadow-[0_0_24px_-12px_rgba(167,139,250,0.5)] transition-all animate-in fade-in slide-in-from-bottom-4 duration-700"
-                style={{ animationDelay: "180ms", animationFillMode: "both" }}
-                data-testid="section-demo-accounts"
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70 animate-ping" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                    </span>
-                    <p className="text-[10px] text-foreground/70 font-bold uppercase tracking-widest">Demo Accounts</p>
-                  </div>
-                  <span className="text-[9px] uppercase tracking-wider text-muted-foreground/70 font-medium hidden lg:inline">
-                    Click to autofill
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {[
-                    { role: "Owner", username: "gymowner", password: "gym123" },
-                    { role: "Manager", username: "manager1", password: "manager123" },
-                    { role: "Trainer", username: "trainer1", password: "trainer123" },
-                    { role: "Member", username: "member1", password: "member123" },
-                  ].map((acc) => (
-                    <button
-                      key={acc.role}
-                      type="button"
-                      onClick={() => {
-                        form.setValue("username", acc.username, { shouldValidate: false });
-                        form.setValue("password", acc.password, { shouldValidate: false });
-                      }}
-                      className="group/demo flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-[11px] text-muted-foreground hover:bg-primary/5 hover:text-foreground border border-transparent hover:border-primary/20 active:scale-[0.98] transition-all"
-                      data-testid={`button-demo-${acc.role.toLowerCase()}`}
-                    >
-                      <span className="min-w-0 truncate">
-                        <span className="font-semibold text-foreground/85">{acc.role}:</span>{" "}
-                        <span className="font-mono">{acc.username}</span>
-                      </span>
-                      <ArrowRight className="h-3 w-3 shrink-0 text-primary/0 group-hover/demo:text-primary group-hover/demo:translate-x-0.5 transition-all" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
+            
             {!isSubdomain && (
               <p className="mt-6 text-center text-[11px] text-muted-foreground">
-                By signing in you agree to our{" "}
-                <a href="#" className="text-primary hover:underline underline-offset-2">Terms</a> &{" "}
-                <a href="#" className="text-primary hover:underline underline-offset-2">Privacy Policy</a>
+                Fitro360 — gym management platform. New gym? Contact the Fitro360 team to get your gym onboarded.
               </p>
             )}
 

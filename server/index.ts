@@ -11,14 +11,31 @@ import session from "express-session";
 // @ts-ignore — cookie-signature ships no types but is a transitive dep
 // of express-session we already depend on for cookie validation.
 import signature from "cookie-signature";
-import {
-  getStripeSync,
-  setWebhookSecret,
-  setStripeReady,
-} from "./stripeClient";
+import { isStripeConfigured, setStripeReady } from "./stripeClient";
+import { pool } from "./db";
 
 const app = express();
 const httpServer = createServer(app);
+app.disable("x-powered-by");
+app.set("trust proxy", 1); // behind nginx on the VPS
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  if (process.env.NODE_ENV === "production") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
+app.get("/api/health", async (_req, res) => {
+  try {
+    await pool.query("select 1");
+    res.json({ ok: true, db: "ok", stripe: isStripeConfigured() ? "configured" : "disabled" });
+  } catch {
+    res.status(503).json({ ok: false, db: "error" });
+  }
+});
 
 declare module "http" {
   interface IncomingMessage {
@@ -35,13 +52,14 @@ app.post(
 
 app.use(
   express.json({
+    limit: "5mb",
     verify: (req, _res, buf) => {
       req.rawBody = buf;
     },
   }),
 );
 
-app.use(express.urlencoded({ extended: false }));
+app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {
@@ -110,51 +128,23 @@ app.use((req, res, next) => {
 });
 
 async function initStripe() {
-  try {
-    const databaseUrl = process.env.DATABASE_URL;
-    if (!databaseUrl) {
-      log("Stripe init skipped: DATABASE_URL missing", "stripe");
-      return;
-    }
-
-    const { runMigrations } = await import("stripe-replit-sync");
-    await runMigrations({ databaseUrl });
-
-    const stripeSync = await getStripeSync();
-
-    const baseUrl = process.env.REPLIT_DEPLOYMENT === "1"
-      ? `https://${(process.env.REPLIT_DOMAINS || "").split(",")[0]}`
-      : `https://${(process.env.REPLIT_DEV_DOMAIN || (process.env.REPLIT_DOMAINS || "").split(",")[0])}`;
-
-    if (!baseUrl || baseUrl === "https://") {
-      log("Stripe init skipped: no public domain available", "stripe");
-      return;
-    }
-
-    const { webhook } = await stripeSync.findOrCreateManagedWebhook(
-      `${baseUrl}/api/stripe/webhook`,
-    );
-    if (webhook?.secret) setWebhookSecret(webhook.secret);
-
-    // Backfill in the background so startup is not blocked
-    stripeSync
-      .syncBackfill()
-      .then(() => log("Stripe backfill complete", "stripe"))
-      .catch((e: any) => log(`Stripe backfill error: ${e.message}`, "stripe"));
-
-    setStripeReady(true);
-    log(`Stripe initialized; webhook ${baseUrl}/api/stripe/webhook`, "stripe");
-  } catch (err: any) {
-    log(`Stripe init failed: ${err.message}`, "stripe");
+  if (!isStripeConfigured()) {
+    log("Stripe not configured (no STRIPE_SECRET_KEY) — payments disabled", "stripe");
+    setStripeReady(false);
+    return;
   }
+  setStripeReady(true);
+  log("Stripe configured from environment; webhook secret from STRIPE_WEBHOOK_SECRET", "stripe");
 }
 
 (async () => {
-  const { seedDatabase } = await import("./seed");
-  try {
-    await seedDatabase();
-  } catch (e) {
-    console.error("Seed error:", e);
+  if (process.env.SEED_DEMO === "true") {
+    const { seedDatabase } = await import("./seed");
+    try {
+      await seedDatabase();
+    } catch (e) {
+      console.error("Seed error:", e);
+    }
   }
 
   await registerRoutes(httpServer, app);
@@ -221,11 +211,11 @@ async function initStripe() {
     await setupVite(httpServer, app);
   }
 
-  const port = parseInt(process.env.PORT || "5000", 10);
+  const port = parseInt(process.env.PORT || (process.env.NODE_ENV === "production" ? "4000" : "5000"), 10);
   httpServer.listen(
     {
       port,
-      host: "0.0.0.0",
+      host: process.env.HOST || (process.env.NODE_ENV === "production" ? "127.0.0.1" : "0.0.0.0"),
       reusePort: true,
     },
     () => {

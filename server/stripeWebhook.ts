@@ -2,7 +2,6 @@ import type { Request, Response } from "express";
 import { storage } from "./storage";
 import {
   getUncachableStripeClient,
-  getStripeSync,
   getWebhookSecret,
 } from "./stripeClient";
 
@@ -141,14 +140,6 @@ export async function handleStripeWebhook(req: Request, res: Response) {
     }
   } catch (err: any) {
     console.warn("[stripe] idempotency check failed:", err.message);
-  }
-
-  // Let stripe-replit-sync mirror the event into the local stripe.* schema
-  try {
-    const sync = await getStripeSync();
-    await sync.processWebhook(rawBody, signature);
-  } catch (err: any) {
-    console.error("[stripe] sync.processWebhook error:", err.message);
   }
 
   // Application-level reactions

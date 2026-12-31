@@ -55,7 +55,7 @@ export function applyTenantBranding(primaryColor?: string | null, secondaryColor
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     if (typeof window !== "undefined") {
-      return (localStorage.getItem("forgefit-theme") as Theme) || "light";
+      return (localStorage.getItem("fitro360-theme") as Theme) || "light";
     }
     return "light";
   });
@@ -64,7 +64,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(theme);
-    localStorage.setItem("forgefit-theme", theme);
+    localStorage.setItem("fitro360-theme", theme);
   }, [theme]);
 
   const toggleTheme = () => setTheme(theme === "light" ? "dark" : "light");

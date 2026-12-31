@@ -34,23 +34,23 @@ export default function AdminDashboardPage() {
     queryKey: ["/api/admin/tenants"],
   });
 
-  const mrrData = [
-    { month: "Jan", mrr: 2400 },
-    { month: "Feb", mrr: 3100 },
-    { month: "Mar", mrr: 4200 },
-    { month: "Apr", mrr: 4800 },
-    { month: "May", mrr: 5600 },
-    { month: "Jun", mrr: stats?.mrr || 6200 },
-  ];
-
-  const tenantGrowthData = [
-    { month: "Jan", tenants: 8 },
-    { month: "Feb", tenants: 12 },
-    { month: "Mar", tenants: 18 },
-    { month: "Apr", tenants: 22 },
-    { month: "May", tenants: 28 },
-    { month: "Jun", tenants: stats?.totalTenants || 32 },
-  ];
+  // Real cumulative series from tenant join dates (last 6 months).
+  const planPrices: Record<string, number> = { basic: 29, pro: 79, enterprise: 199 };
+  const now = new Date();
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+    return { label: d.toLocaleString("default", { month: "short" }), end: new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59) };
+  });
+  const tenantGrowthData = months.map((m) => ({
+    month: m.label,
+    tenants: (tenants || []).filter((t) => t.createdAt && new Date(t.createdAt) <= m.end).length,
+  }));
+  const mrrData = months.map((m) => ({
+    month: m.label,
+    mrr: (tenants || [])
+      .filter((t) => t.isActive && t.createdAt && new Date(t.createdAt) <= m.end)
+      .reduce((sum, t) => sum + (planPrices[(t.subscriptionPlan || "basic").toLowerCase()] || 0), 0),
+  }));
 
   if (isLoading) {
     return (
@@ -82,14 +82,14 @@ export default function AdminDashboardPage() {
           value={stats?.totalTenants || 0}
           icon={Building2}
           color="blue"
-          trend={{ value: 15, label: "vs last month" }}
+          subtitle="Gyms on the platform"
         />
         <StatCard
           title="Monthly Revenue"
           value={fmt(stats?.mrr || 0)}
           icon={DollarSign}
           color="violet"
-          trend={{ value: stats?.mrrGrowth || 12, label: "vs last month" }}
+          trend={{ value: stats?.mrrGrowth || 0, label: "vs last month" }}
         />
         <StatCard
           title="Active Subscriptions"

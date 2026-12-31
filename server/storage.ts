@@ -126,6 +126,12 @@ export interface IStorage {
   getNotificationsByTenant(tenantId: string): Promise<Notification[]>;
   createNotification(notification: InsertNotification): Promise<Notification>;
   markNotificationRead(id: string): Promise<void>;
+  getNotification(id: string): Promise<any>;
+  getAttendance(id: string): Promise<Attendance | undefined>;
+  getCoupon(id: string): Promise<Coupon | undefined>;
+  getCommission(id: string): Promise<TrainerCommission | undefined>;
+  getLeave(id: string): Promise<TrainerLeave | undefined>;
+  getMaintenance(id: string): Promise<EquipmentMaintenance | undefined>;
 
   getCouponsByTenant(tenantId: string): Promise<Coupon[]>;
   getCouponByCode(tenantId: string, code: string): Promise<Coupon | undefined>;
@@ -714,6 +720,30 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
+  async getNotification(id: string): Promise<any> {
+    const [n] = await db.select().from(notifications).where(eq(notifications.id, id));
+    return n;
+  }
+  async getAttendance(id: string): Promise<Attendance | undefined> {
+    const [a] = await db.select().from(attendance).where(eq(attendance.id, id));
+    return a;
+  }
+  async getCoupon(id: string): Promise<Coupon | undefined> {
+    const [c] = await db.select().from(coupons).where(eq(coupons.id, id));
+    return c;
+  }
+  async getCommission(id: string): Promise<TrainerCommission | undefined> {
+    const [c] = await db.select().from(trainerCommissions).where(eq(trainerCommissions.id, id));
+    return c;
+  }
+  async getLeave(id: string): Promise<TrainerLeave | undefined> {
+    const [l] = await db.select().from(trainerLeaves).where(eq(trainerLeaves.id, id));
+    return l;
+  }
+  async getMaintenance(id: string): Promise<EquipmentMaintenance | undefined> {
+    const [m] = await db.select().from(equipmentMaintenance).where(eq(equipmentMaintenance.id, id));
+    return m;
+  }
   async markNotificationRead(id: string): Promise<void> {
     await db.update(notifications).set({ isRead: true }).where(eq(notifications.id, id));
   }
@@ -925,13 +955,35 @@ export class DatabaseStorage implements IStorage {
     const todayAttendance = await db.select().from(attendance)
       .where(and(eq(attendance.tenantId, tenantId), between(attendance.checkInTime, todayStart, todayEnd)));
 
+    // Real revenue from completed payment records (this month vs last month),
+    // real member growth from join dates. No estimated/hard-coded figures.
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const payments = await db.select().from(paymentRecords)
+      .where(eq(paymentRecords.tenantId, tenantId));
+    const sumBetween = (from: Date, to: Date) => payments
+      .filter(pay => pay.status === "completed" && pay.createdAt && new Date(pay.createdAt) >= from && new Date(pay.createdAt) < to)
+      .reduce((acc, pay) => acc + Number(pay.amount || 0), 0);
+    const monthlyRevenue = sumBetween(monthStart, new Date(now.getTime() + 1));
+    const lastMonthRevenue = sumBetween(lastMonthStart, monthStart);
+    const revenueGrowth = lastMonthRevenue > 0
+      ? Math.round(((monthlyRevenue - lastMonthRevenue) / lastMonthRevenue) * 100)
+      : 0;
+    const joinedBetween = (from: Date, to: Date) => allMembers
+      .filter(m => m.createdAt && new Date(m.createdAt) >= from && new Date(m.createdAt) < to).length;
+    const joinedThisMonth = joinedBetween(monthStart, new Date(now.getTime() + 1));
+    const joinedLastMonth = joinedBetween(lastMonthStart, monthStart);
+    const memberGrowth = joinedLastMonth > 0
+      ? Math.round(((joinedThisMonth - joinedLastMonth) / joinedLastMonth) * 100)
+      : 0;
+
     return {
       totalMembers,
       activeMembers,
       expiringMembers,
-      monthlyRevenue: activeMembers * 49,
-      revenueGrowth: 8,
-      memberGrowth: 12,
+      monthlyRevenue,
+      revenueGrowth,
+      memberGrowth,
       lowStockItems,
       todayCheckIns: todayAttendance.length,
     };
@@ -943,16 +995,28 @@ export class DatabaseStorage implements IStorage {
     const totalTenants = allTenants.length;
     const activeTenants = allTenants.filter(t => t.isActive).length;
 
-    const planPrices: Record<string, number> = { basic: 29, pro: 79, enterprise: 199 };
-    const mrr = allTenants.reduce((sum, t) => sum + (planPrices[t.subscriptionPlan || "basic"] || 29), 0);
+    const plans = await db.select().from(subscriptionPlans);
+    const planPrices: Record<string, number> = {};
+    for (const plan of plans) planPrices[plan.name.toLowerCase()] = Number(plan.priceMonthly || 0);
+    const mrrOf = (list: typeof allTenants) => list
+      .filter(t => t.isActive)
+      .reduce((sum, t) => sum + (planPrices[(t.subscriptionPlan || "basic").toLowerCase()] || 0), 0);
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const mrr = mrrOf(allTenants);
+    const mrrLastMonth = mrrOf(allTenants.filter(t => t.createdAt && new Date(t.createdAt) < monthStart));
+    const mrrGrowth = mrrLastMonth > 0 ? Math.round(((mrr - mrrLastMonth) / mrrLastMonth) * 100) : 0;
+    const churnRate = totalTenants > 0
+      ? Math.round(((totalTenants - activeTenants) / totalTenants) * 1000) / 10
+      : 0;
 
     return {
       totalTenants,
       activeTenants,
       mrr,
-      mrrGrowth: 15,
+      mrrGrowth,
       totalMembers: allMembers.length,
-      churnRate: 2.5,
+      churnRate,
     };
   }
 

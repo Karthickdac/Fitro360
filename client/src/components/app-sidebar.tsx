@@ -203,7 +203,7 @@ function NavGroup({
   navigate: (to: string) => void;
   defaultOpen?: boolean;
 }) {
-  const { state: sidebarState } = useSidebar();
+  const { state: sidebarState, setOpenMobile } = useSidebar();
   const isIconMode = sidebarState === "collapsed";
   const storageKey = `fitro360.sidebar.group.${label}`;
 
@@ -281,6 +281,7 @@ function NavGroup({
                         href={item.url}
                         onClick={(e) => {
                           e.preventDefault();
+                          setOpenMobile(false);
                           navigate(item.url);
                         }}
                         data-testid={`link-nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}

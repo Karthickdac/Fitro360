@@ -33,7 +33,7 @@ const markets: Record<string, MarketConfig> = {
 };
 
 export function getMarketConfig(market?: string | null): MarketConfig {
-  return markets[market || "uae"] || markets.uae;
+  return markets[market || "india"] || markets.india;
 }
 
 export function formatCurrency(amount: number | string, market?: string | null): string {

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Switch, Route, Redirect } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -11,48 +12,48 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Skeleton } from "@/components/ui/skeleton";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
-import DashboardPage from "@/pages/dashboard";
-import MembersPage from "@/pages/members";
-import MemberDetailPage from "@/pages/member-detail";
-import TrainersPage from "@/pages/trainers";
-import ActivityPage from "@/pages/activity";
-import SchedulePage from "@/pages/schedule";
-import SettingsPage from "@/pages/settings";
-import InventoryPage from "@/pages/inventory";
-import SuppliersPage from "@/pages/suppliers";
-import InvoicingPage from "@/pages/invoicing";
-import BranchesPage from "@/pages/branches";
-import CheckInPage from "@/pages/check-in";
-import NotificationsPage from "@/pages/notifications";
-import CouponsPage from "@/pages/coupons";
-import ReferralsPage from "@/pages/referrals";
-import AnalyticsPage from "@/pages/analytics";
-import MaintenancePage from "@/pages/maintenance";
-import PaymentsPage from "@/pages/payments";
-import MemberPortalPage from "@/pages/member-portal";
-import TrainerPortalPage from "@/pages/trainer-portal";
-import TrainerManagementPage from "@/pages/trainer-management";
-import ReportsPage from "@/pages/reports";
-import AdminDashboardPage from "@/pages/admin/dashboard";
-import TenantsPage from "@/pages/admin/tenants";
-import PlansPage from "@/pages/admin/plans";
-import AdminSettingsPage from "@/pages/admin/settings";
-import AdminReportsPage from "@/pages/admin/reports";
-import AdminBillingPage from "@/pages/admin/billing";
-import AdminStripeSettingsPage from "@/pages/admin/stripe-settings";
-import BillingPage from "@/pages/billing";
-import MembershipPlansPage from "@/pages/membership-plans";
-import TaxSettingsPage from "@/pages/tax-settings";
-import SupplierBillsPage from "@/pages/supplier-bills";
-import VatReturnsPage from "@/pages/vat-returns";
-import CorporateTaxPage from "@/pages/corporate-tax";
-import FixedAssetsPage from "@/pages/fixed-assets";
-import MembershipTransfersPage from "@/pages/membership-transfers";
-import DevicesPage from "@/pages/devices";
-import EnrolmentPage from "@/pages/enrolment";
-import AccessEventsPage from "@/pages/access-events";
-import AccessBlockRulesPage from "@/pages/access-block-rules";
-import BiometricSettingsPage from "@/pages/biometric-settings";
+const DashboardPage = lazy(() => import("@/pages/dashboard"));
+const MembersPage = lazy(() => import("@/pages/members"));
+const MemberDetailPage = lazy(() => import("@/pages/member-detail"));
+const TrainersPage = lazy(() => import("@/pages/trainers"));
+const ActivityPage = lazy(() => import("@/pages/activity"));
+const SchedulePage = lazy(() => import("@/pages/schedule"));
+const SettingsPage = lazy(() => import("@/pages/settings"));
+const InventoryPage = lazy(() => import("@/pages/inventory"));
+const SuppliersPage = lazy(() => import("@/pages/suppliers"));
+const InvoicingPage = lazy(() => import("@/pages/invoicing"));
+const BranchesPage = lazy(() => import("@/pages/branches"));
+const CheckInPage = lazy(() => import("@/pages/check-in"));
+const NotificationsPage = lazy(() => import("@/pages/notifications"));
+const CouponsPage = lazy(() => import("@/pages/coupons"));
+const ReferralsPage = lazy(() => import("@/pages/referrals"));
+const AnalyticsPage = lazy(() => import("@/pages/analytics"));
+const MaintenancePage = lazy(() => import("@/pages/maintenance"));
+const PaymentsPage = lazy(() => import("@/pages/payments"));
+const MemberPortalPage = lazy(() => import("@/pages/member-portal"));
+const TrainerPortalPage = lazy(() => import("@/pages/trainer-portal"));
+const TrainerManagementPage = lazy(() => import("@/pages/trainer-management"));
+const ReportsPage = lazy(() => import("@/pages/reports"));
+const AdminDashboardPage = lazy(() => import("@/pages/admin/dashboard"));
+const TenantsPage = lazy(() => import("@/pages/admin/tenants"));
+const PlansPage = lazy(() => import("@/pages/admin/plans"));
+const AdminSettingsPage = lazy(() => import("@/pages/admin/settings"));
+const AdminReportsPage = lazy(() => import("@/pages/admin/reports"));
+const AdminBillingPage = lazy(() => import("@/pages/admin/billing"));
+const AdminStripeSettingsPage = lazy(() => import("@/pages/admin/stripe-settings"));
+const BillingPage = lazy(() => import("@/pages/billing"));
+const MembershipPlansPage = lazy(() => import("@/pages/membership-plans"));
+const TaxSettingsPage = lazy(() => import("@/pages/tax-settings"));
+const SupplierBillsPage = lazy(() => import("@/pages/supplier-bills"));
+const VatReturnsPage = lazy(() => import("@/pages/vat-returns"));
+const CorporateTaxPage = lazy(() => import("@/pages/corporate-tax"));
+const FixedAssetsPage = lazy(() => import("@/pages/fixed-assets"));
+const MembershipTransfersPage = lazy(() => import("@/pages/membership-transfers"));
+const DevicesPage = lazy(() => import("@/pages/devices"));
+const EnrolmentPage = lazy(() => import("@/pages/enrolment"));
+const AccessEventsPage = lazy(() => import("@/pages/access-events"));
+const AccessBlockRulesPage = lazy(() => import("@/pages/access-block-rules"));
+const BiometricSettingsPage = lazy(() => import("@/pages/biometric-settings"));
 
 function LoadingScreen() {
   return (
@@ -69,6 +70,7 @@ function AdminRouter() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/admin" />} />
+      <Route path="/login" component={() => <Redirect to="/admin" />} />
       <Route path="/admin" component={AdminDashboardPage} />
       <Route path="/admin/tenants" component={TenantsPage} />
       <Route path="/admin/plans" component={PlansPage} />
@@ -87,6 +89,7 @@ function MemberRouter() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/portal" />} />
+      <Route path="/login" component={() => <Redirect to="/portal" />} />
       <Route path="/portal" component={() => <MemberPortalPage initialTab="dashboard" />} />
       <Route path="/portal/schedule" component={() => <MemberPortalPage initialTab="sessions" />} />
       <Route path="/portal/progress" component={() => <MemberPortalPage initialTab="progress" />} />
@@ -103,6 +106,7 @@ function TrainerRouter() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/portal" />} />
+      <Route path="/login" component={() => <Redirect to="/portal" />} />
       <Route path="/portal" component={TrainerPortalPage} />
       <Route path="/schedule" component={SchedulePage} />
       <Route path="/members" component={MembersPage} />
@@ -117,6 +121,7 @@ function ManagerRouter() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/dashboard" />} />
+      <Route path="/login" component={() => <Redirect to="/dashboard" />} />
       <Route path="/dashboard" component={DashboardPage} />
       <Route path="/members" component={MembersPage} />
       <Route path="/members/:id" component={MemberDetailPage} />
@@ -146,6 +151,7 @@ function GymOwnerRouter() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/dashboard" />} />
+      <Route path="/login" component={() => <Redirect to="/dashboard" />} />
       <Route path="/dashboard" component={DashboardPage} />
       <Route path="/members" component={MembersPage} />
       <Route path="/members/:id" component={MemberDetailPage} />
@@ -198,14 +204,15 @@ function AuthenticatedLayout() {
       case "member": return <MemberRouter />;
       case "trainer": return <TrainerRouter />;
       case "manager": return <ManagerRouter />;
+      case "gym_owner": return <GymOwnerRouter />;
       case "sales_executive": return <GymOwnerRouter />;
-      default: return <GymOwnerRouter />;
+      default: return <NotFound />;
     }
   };
 
   return (
     <SidebarProvider style={style as React.CSSProperties}>
-      <div className="flex h-screen w-full">
+      <div className="flex h-dvh w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
           <header className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-border/60 shrink-0 bg-background/95 backdrop-blur-sm">
@@ -222,7 +229,7 @@ function AuthenticatedLayout() {
             <ThemeToggle />
           </header>
           <main className="flex-1 overflow-auto">
-            {getRouter()}
+            <Suspense fallback={<LoadingScreen />}>{getRouter()}</Suspense>
           </main>
         </div>
       </div>
