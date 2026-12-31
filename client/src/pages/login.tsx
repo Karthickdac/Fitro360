@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { LanguageToggle } from "@/lib/i18n";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -89,7 +90,7 @@ export default function LoginPage() {
   const isSubdomain = !!branding;
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#0a0612]" data-testid="page-login">
+    <div className="relative"><div className="absolute right-4 top-4 z-20"><LanguageToggle /></div><div className="min-h-screen flex flex-col lg:flex-row bg-[#0a0612]" data-testid="page-login">
       {/* Desktop Left Panel */}
       <div className="hidden lg:flex lg:flex-1 relative overflow-hidden">
         {/* Aurora gradient background */}
@@ -326,7 +327,7 @@ export default function LoginPage() {
                         <FormLabel className="text-xs font-semibold uppercase tracking-wider text-foreground/70 group-focus-within/field:text-primary transition-colors">
                           Password
                         </FormLabel>
-                        <span className="text-[11px] text-muted-foreground">Forgot password? Ask your gym admin to reset it.</span>
+                        <a href="/forgot-password" className="text-[11px] text-muted-foreground underline">Forgot password?</a>
                       </div>
                       <FormControl>
                         <div className="relative">
@@ -387,7 +388,7 @@ export default function LoginPage() {
             
             {!isSubdomain && (
               <p className="mt-6 text-center text-[11px] text-muted-foreground">
-                Fitro360 — gym management platform. New gym? Contact the Fitro360 team to get your gym onboarded.
+                New gym? <a href="/signup" className="underline font-medium">Start your 14-day free trial</a> · <a href="/" className="underline">About Fitro360</a>
               </p>
             )}
 
@@ -403,6 +404,6 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
-    </div>
+    </div></div>
   );
 }

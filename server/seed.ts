@@ -15,8 +15,8 @@ export async function seedDatabase() {
 
   await storage.createPlan({
     name: "basic",
-    priceMonthly: "29.00",
-    priceAnnual: "290.00",
+    priceMonthly: "999.00",
+    priceAnnual: "9990.00",
     maxMembers: 100,
     features: [
       "Web admin panel",
@@ -31,8 +31,8 @@ export async function seedDatabase() {
 
   await storage.createPlan({
     name: "pro",
-    priceMonthly: "79.00",
-    priceAnnual: "790.00",
+    priceMonthly: "1999.00",
+    priceAnnual: "19990.00",
     maxMembers: 500,
     features: [
       "Everything in Basic",
@@ -49,8 +49,8 @@ export async function seedDatabase() {
 
   await storage.createPlan({
     name: "enterprise",
-    priceMonthly: "199.00",
-    priceAnnual: "1990.00",
+    priceMonthly: "2999.00",
+    priceAnnual: "29990.00",
     maxMembers: 5000,
     features: [
       "Everything in Pro",

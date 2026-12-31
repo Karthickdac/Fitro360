@@ -39,6 +39,10 @@ import {
   ShieldCheck,
   History,
   ChevronDown,
+  UserPlus,
+  RefreshCw,
+  Salad,
+  Building,
 } from "lucide-react";
 import {
   Sidebar,
@@ -56,6 +60,7 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n";
 import { useLocation } from "wouter";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -63,6 +68,7 @@ import { cn } from "@/lib/utils";
 type NavItem = { title: string; url: string; icon: any; badge?: string };
 
 const platformAdminMainItems: NavItem[] = [
+  { title: "Platform", url: "/admin/platform", icon: Building },
   { title: "Dashboard", url: "/admin", icon: LayoutDashboard },
   { title: "Tenants", url: "/admin/tenants", icon: Building2 },
   { title: "Plans", url: "/admin/plans", icon: CreditCard },
@@ -84,7 +90,7 @@ const platformAdminSystemItems: NavItem[] = [
 ];
 
 const memberItems: NavItem[] = [
-  { title: "Dashboard", url: "/portal", icon: LayoutDashboard },
+  { title: "My Fitro", url: "/portal", icon: LayoutDashboard },
   { title: "My Schedule", url: "/portal/schedule", icon: CalendarDays },
   { title: "My Progress", url: "/portal/progress", icon: TrendingUp },
   { title: "My Profile", url: "/portal/profile", icon: User },
@@ -93,6 +99,7 @@ const memberItems: NavItem[] = [
 
 const trainerItems: NavItem[] = [
   { title: "My Portal", url: "/portal", icon: Home },
+  { title: "Diet & Workout", url: "/wellness", icon: Salad },
   { title: "Schedule", url: "/schedule", icon: CalendarDays },
   { title: "Members", url: "/members", icon: Users },
   { title: "Check-in", url: "/check-in", icon: UserCheck },
@@ -106,6 +113,9 @@ const managerMainItems: NavItem[] = [
   { title: "Check-in", url: "/check-in", icon: UserCheck },
   { title: "Trainers", url: "/trainers", icon: Dumbbell },
   { title: "Schedule", url: "/schedule", icon: CalendarDays },
+  { title: "Leads", url: "/leads", icon: UserPlus },
+  { title: "Renewals & Dues", url: "/renewals", icon: RefreshCw },
+  { title: "Diet & Workout", url: "/wellness", icon: Salad },
 ];
 
 const managerSystemItems: NavItem[] = [
@@ -160,6 +170,7 @@ const gymProcurementItems: NavItem[] = [
 ];
 
 const gymFinanceItems: NavItem[] = [
+  { title: "Renewals & Dues", url: "/renewals", icon: RefreshCw },
   { title: "Invoices", url: "/invoicing", icon: FileText },
   { title: "Payments", url: "/payments", icon: DollarSign },
 ];
@@ -171,6 +182,8 @@ const gymComplianceItems: NavItem[] = [
 ];
 
 const gymGrowthItems: NavItem[] = [
+  { title: "Leads", url: "/leads", icon: UserPlus },
+  { title: "Diet & Workout", url: "/wellness", icon: Salad },
   { title: "Coupons", url: "/coupons", icon: Tag },
   { title: "Referrals", url: "/referrals", icon: Gift },
 ];
@@ -204,6 +217,7 @@ function NavGroup({
   defaultOpen?: boolean;
 }) {
   const { state: sidebarState, setOpenMobile } = useSidebar();
+  const { t } = useI18n();
   const isIconMode = sidebarState === "collapsed";
   const storageKey = `fitro360.sidebar.group.${label}`;
 
@@ -240,7 +254,7 @@ function NavGroup({
         className="group/header w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-[10px] uppercase tracking-[0.18em] font-semibold text-sidebar-foreground/65 hover:text-white hover:bg-sidebar-accent/30 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:hidden"
       >
         <span className="flex items-center gap-1.5">
-          {label}
+          {t(label)}
           {groupHasActive && (
             <span className="h-1 w-1 rounded-full bg-sidebar-primary shadow-[0_0_6px_rgba(167,139,250,0.8)]" />
           )}
@@ -269,7 +283,7 @@ function NavGroup({
                     <SidebarMenuButton
                       asChild
                       data-active={isActive}
-                      tooltip={item.title}
+                      tooltip={t(item.title)}
                       className={cn(
                         "relative h-8 rounded-md transition-colors group/item",
                         isActive
@@ -294,7 +308,7 @@ function NavGroup({
                               : "text-sidebar-foreground/70 group-hover/item:text-white"
                           )}
                         />
-                        <span className="text-[13px]">{item.title}</span>
+                        <span className="text-[13px]">{t(item.title)}</span>
                         {item.badge && (
                           <Badge
                             variant="secondary"

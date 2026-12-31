@@ -8,6 +8,7 @@ import { pool } from "./db";
 import connectPgSimple from "connect-pg-simple";
 import { loginSchema, insertSupplierBillSchema, insertVatReturnSchema, insertCorporateTaxReturnSchema, insertFixedAssetSchema, insertMembershipTransferSchema } from "@shared/schema";
 import { registerBiometricRoutes } from "./biometric/routes";
+import { registerModuleRoutes } from "./modules";
 import { z } from "zod";
 import {
   getUncachableStripeClient,
@@ -195,6 +196,8 @@ export async function registerRoutes(
       },
     })
   );
+
+  await registerModuleRoutes(app, { authMiddleware, requireRole });
 
   // ─── Auth ──────────────────────────────────────────────
   const loginAttempts = new Map<string, { count: number; resetAt: number }>();

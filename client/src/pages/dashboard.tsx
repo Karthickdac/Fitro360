@@ -33,6 +33,7 @@ import {
 import { useMarket } from "@/hooks/use-market";
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
+import { OnboardingCard, PasswordResetRequestsCard } from "@/components/onboarding-card";
 import type { Member, Activity as ActivityType } from "@shared/schema";
 
 const statusBadgeColors: Record<string, string> = {
@@ -232,6 +233,7 @@ export default function DashboardPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6" data-testid="page-dashboard">
+      <div><OnboardingCard /><PasswordResetRequestsCard /></div>
       {/* Premium hero */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[hsl(250,30%,12%)] via-[hsl(258,35%,16%)] to-[hsl(263,45%,22%)] text-white shadow-[0_8px_32px_-12px_rgba(0,0,0,0.35)]">
         {/* decorative mesh */}

@@ -9,6 +9,8 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { I18nProvider, LanguageToggle } from "@/lib/i18n";
+import { LandingPage, SignupPage, ForgotPasswordPage, ResetPasswordPage } from "@/pages/public";
 import { Skeleton } from "@/components/ui/skeleton";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
@@ -54,6 +56,11 @@ const EnrolmentPage = lazy(() => import("@/pages/enrolment"));
 const AccessEventsPage = lazy(() => import("@/pages/access-events"));
 const AccessBlockRulesPage = lazy(() => import("@/pages/access-block-rules"));
 const BiometricSettingsPage = lazy(() => import("@/pages/biometric-settings"));
+const LeadsPage = lazy(() => import("@/pages/leads"));
+const RenewalsPage = lazy(() => import("@/pages/renewals"));
+const WellnessPage = lazy(() => import("@/pages/wellness"));
+const MyFitroPage = lazy(() => import("@/pages/my-fitro"));
+const PlatformPage = lazy(() => import("@/pages/admin/platform"));
 
 function LoadingScreen() {
   return (
@@ -73,6 +80,7 @@ function AdminRouter() {
       <Route path="/login" component={() => <Redirect to="/admin" />} />
       <Route path="/admin" component={AdminDashboardPage} />
       <Route path="/admin/tenants" component={TenantsPage} />
+      <Route path="/admin/platform" component={PlatformPage} />
       <Route path="/admin/plans" component={PlansPage} />
       <Route path="/admin/reports" component={AdminReportsPage} />
       <Route path="/admin/activity" component={ActivityPage} />
@@ -90,7 +98,7 @@ function MemberRouter() {
     <Switch>
       <Route path="/" component={() => <Redirect to="/portal" />} />
       <Route path="/login" component={() => <Redirect to="/portal" />} />
-      <Route path="/portal" component={() => <MemberPortalPage initialTab="dashboard" />} />
+      <Route path="/portal" component={MyFitroPage} />
       <Route path="/portal/schedule" component={() => <MemberPortalPage initialTab="sessions" />} />
       <Route path="/portal/progress" component={() => <MemberPortalPage initialTab="progress" />} />
       <Route path="/portal/profile" component={() => <MemberPortalPage initialTab="profile" />} />
@@ -111,6 +119,7 @@ function TrainerRouter() {
       <Route path="/schedule" component={SchedulePage} />
       <Route path="/members" component={MembersPage} />
       <Route path="/check-in" component={CheckInPage} />
+      <Route path="/wellness" component={WellnessPage} />
       <Route path="/notifications" component={NotificationsPage} />
       <Route component={NotFound} />
     </Switch>
@@ -128,6 +137,13 @@ function ManagerRouter() {
       <Route path="/trainers" component={TrainersPage} />
       <Route path="/schedule" component={SchedulePage} />
       <Route path="/check-in" component={CheckInPage} />
+      <Route path="/leads" component={LeadsPage} />
+      <Route path="/renewals" component={RenewalsPage} />
+      <Route path="/wellness" component={WellnessPage} />
+      <Route path="/payments" component={PaymentsPage} />
+      <Route path="/leads" component={LeadsPage} />
+      <Route path="/renewals" component={RenewalsPage} />
+      <Route path="/wellness" component={WellnessPage} />
       <Route path="/branches" component={BranchesPage} />
       <Route path="/membership-plans" component={MembershipPlansPage} />
       <Route path="/membership-transfers" component={MembershipTransfersPage} />
@@ -226,7 +242,7 @@ function AuthenticatedLayout() {
                 Press <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-muted border border-border rounded">⌘B</kbd> to toggle
               </span>
             </div>
-            <ThemeToggle />
+            <div className="flex items-center gap-2"><LanguageToggle /><ThemeToggle /></div>
           </header>
           <main className="flex-1 overflow-auto">
             <Suspense fallback={<LoadingScreen />}>{getRouter()}</Suspense>
@@ -241,7 +257,14 @@ function AppContent() {
   const { user, isLoading } = useAuth();
 
   if (isLoading) return <LoadingScreen />;
-  if (!user) return <LoginPage />;
+  if (!user) {
+    const path = window.location.pathname;
+    if (path === "/signup") return <SignupPage />;
+    if (path === "/forgot-password") return <ForgotPasswordPage />;
+    if (path === "/reset-password") return <ResetPasswordPage />;
+    if (path === "/login") return <LoginPage />;
+    return <LandingPage />;
+  }
 
   return <AuthenticatedLayout />;
 }
@@ -251,10 +274,10 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <ThemeProvider>
-          <AuthProvider>
+          <I18nProvider><AuthProvider>
             <AppContent />
             <Toaster />
-          </AuthProvider>
+          </AuthProvider></I18nProvider>
         </ThemeProvider>
       </TooltipProvider>
     </QueryClientProvider>

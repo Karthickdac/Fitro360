@@ -30,6 +30,10 @@ export const tenants = pgTable("tenants", {
   ctRegisteredOn: date("ct_registered_on"),
   fyStartMonth: integer("fy_start_month").default(1),
   legalName: text("legal_name"),
+  city: text("city"),
+  ownerName: text("owner_name"),
+  upiId: text("upi_id"),
+  gstin: text("gstin"),
   tradeLicenseNumber: text("trade_license_number"),
   isActive: boolean("is_active").default(true),
   trialEndsAt: timestamp("trial_ends_at"),
@@ -384,6 +388,7 @@ export const paymentRecords = pgTable("payment_records", {
   status: text("status").notNull().default("completed"),
   description: text("description"),
   stripePaymentId: text("stripe_payment_id"),
+  reference: text("reference"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -636,6 +641,101 @@ export const activities = pgTable("activities", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+
+// ─── Growth modules (2026-12-31): leads, freeze, wellness, UPI, resets ───
+export const leads = pgTable("leads", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").references(() => tenants.id).notNull(),
+  branchId: varchar("branch_id"),
+  name: text("name").notNull(),
+  phone: text("phone").notNull(),
+  email: text("email"),
+  source: text("source").notNull().default("walk_in"),
+  interestedPlanId: varchar("interested_plan_id"),
+  interestedPlanName: text("interested_plan_name"),
+  status: text("status").notNull().default("new"),
+  followUpDate: date("follow_up_date"),
+  trialDate: timestamp("trial_date"),
+  notes: text("notes"),
+  convertedMemberId: varchar("converted_member_id"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const membershipFreezes = pgTable("membership_freezes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").references(() => tenants.id).notNull(),
+  memberId: varchar("member_id").references(() => members.id).notNull(),
+  days: integer("days").notNull(),
+  reason: text("reason"),
+  status: text("status").notNull().default("active"), // requested|active|completed|rejected|cancelled
+  requestedBy: varchar("requested_by"),
+  approvedBy: varchar("approved_by"),
+  startDate: timestamp("start_date"),
+  endDate: timestamp("end_date"),
+  originalEnd: timestamp("original_end"),
+  extendedEnd: timestamp("extended_end"),
+  actualDaysUsed: integer("actual_days_used"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const wellnessTemplates = pgTable("wellness_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").references(() => tenants.id).notNull(),
+  kind: text("kind").notNull(), // diet|workout
+  title: text("title").notNull(),
+  description: text("description"),
+  items: jsonb("items").$type<{ label: string; detail: string }[]>().default([]),
+  isSample: boolean("is_sample").default(false),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const memberWellnessPlans = pgTable("member_wellness_plans", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").references(() => tenants.id).notNull(),
+  memberId: varchar("member_id").references(() => members.id).notNull(),
+  templateId: varchar("template_id"),
+  kind: text("kind").notNull(),
+  title: text("title").notNull(),
+  items: jsonb("items").$type<{ label: string; detail: string }[]>().default([]),
+  startDate: date("start_date"),
+  notes: text("notes"),
+  assignedBy: varchar("assigned_by"),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const paymentSubmissions = pgTable("payment_submissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").references(() => tenants.id).notNull(),
+  memberId: varchar("member_id").references(() => members.id).notNull(),
+  invoiceId: varchar("invoice_id"),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  method: text("method").notNull().default("upi"),
+  reference: text("reference").notNull(),
+  status: text("status").notNull().default("pending"), // pending|approved|rejected
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
+  paymentRecordId: varchar("payment_record_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const passwordResetRequests = pgTable("password_reset_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id"),
+  userId: varchar("user_id"),
+  identifier: text("identifier").notNull(),
+  status: text("status").notNull().default("pending"), // pending|done|rejected
+  resetTokenHash: text("reset_token_hash"),
+  tokenExpiresAt: timestamp("token_expires_at"),
+  handledBy: varchar("handled_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  handledAt: timestamp("handled_at"),
+});
+
 export const insertTenantSchema = createInsertSchema(tenants).omit({ id: true, createdAt: true });
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
 export const insertBranchSchema = createInsertSchema(branches).omit({ id: true, createdAt: true });
@@ -747,6 +847,13 @@ export type InsertMembershipTransfer = z.infer<typeof insertMembershipTransferSc
 
 // express-session store table (connect-pg-simple). Declared here so
 // drizzle-kit push does not try to drop it.
+export type Lead = typeof leads.$inferSelect;
+export type MembershipFreeze = typeof membershipFreezes.$inferSelect;
+export type WellnessTemplate = typeof wellnessTemplates.$inferSelect;
+export type MemberWellnessPlan = typeof memberWellnessPlans.$inferSelect;
+export type PaymentSubmission = typeof paymentSubmissions.$inferSelect;
+export type PasswordResetRequest = typeof passwordResetRequests.$inferSelect;
+
 export const sessionTable = pgTable("session", {
   sid: varchar("sid").primaryKey(),
   sess: jsonb("sess").notNull(),

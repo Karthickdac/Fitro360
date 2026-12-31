@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -18,6 +19,29 @@ import { z } from "zod";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
+import { UsageCard } from "@/components/onboarding-card";
+import { useState, useEffect } from "react";
+
+function CollectionSettingsCard() {
+  const { toast } = useToast();
+  const { data } = useQuery<any>({ queryKey: ["/api/tenant/collection-settings"] });
+  const [upiId, setUpiId] = useState(""); const [gstin, setGstin] = useState("");
+  useEffect(() => { if (data) { setUpiId(data.upi_id || ""); setGstin(data.gstin || ""); } }, [data]);
+  const save = useMutation({
+    mutationFn: async () => (await apiRequest("PATCH", "/api/tenant/collection-settings", { upiId, gstin })).json(),
+    onSuccess: () => { toast({ title: "Collection settings saved" }); queryClient.invalidateQueries({ queryKey: ["/api/tenant/collection-settings"] }); queryClient.invalidateQueries({ queryKey: ["/api/onboarding"] }); },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+  return (
+    <Card><CardHeader><CardTitle className="text-base">UPI Collections & GST</CardTitle>
+      <CardDescription>Members pay to this UPI ID by QR. GSTIN enables CGST/SGST on receipts.</CardDescription></CardHeader>
+      <CardContent className="space-y-4">
+        <div><Label>Gym UPI ID</Label><Input placeholder="yourgym@okhdfcbank" value={upiId} onChange={(e) => setUpiId(e.target.value)} /></div>
+        <div><Label>GSTIN (optional)</Label><Input placeholder="33ABCDE1234F1Z5" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} /></div>
+        <Button onClick={() => save.mutate()} disabled={save.isPending}>Save collection settings</Button>
+      </CardContent></Card>
+  );
+}
 import {
   Select,
   SelectContent,
@@ -92,6 +116,8 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-muted-foreground mt-1">Customize your gym's branding and information</p>
       </div>
+      <UsageCard />
+      <CollectionSettingsCard />
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit((d) => updateMutation.mutate(d))} className="space-y-6">
