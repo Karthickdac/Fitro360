@@ -181,6 +181,9 @@ function GymOwnerRouter() {
       <Route path="/invoicing" component={InvoicingPage} />
       <Route path="/maintenance" component={MaintenancePage} />
       <Route path="/payments" component={PaymentsPage} />
+      <Route path="/leads" component={LeadsPage} />
+      <Route path="/renewals" component={RenewalsPage} />
+      <Route path="/wellness" component={WellnessPage} />
       <Route path="/branches" component={BranchesPage} />
       <Route path="/notifications" component={NotificationsPage} />
       <Route path="/coupons" component={CouponsPage} />

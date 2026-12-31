@@ -40,8 +40,8 @@ function Shell({ children }: { children: React.ReactNode }) {
           </button>
           <div className="flex items-center gap-2">
             <LanguageToggle />
-            <Button variant="ghost" onClick={() => navigate("/login")}>Sign in</Button>
-            <Button onClick={() => navigate("/signup")}>Start free trial</Button>
+            <Button variant="ghost" className="hidden sm:inline-flex" onClick={() => navigate("/login")}>Sign in</Button>
+            <Button onClick={() => navigate("/signup")}>Free trial</Button>
           </div>
         </div>
       </header>
